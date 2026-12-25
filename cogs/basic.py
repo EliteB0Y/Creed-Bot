@@ -1,4 +1,5 @@
 import discord, random, asyncio, io
+import ast, operator
 import logging
 import psutil
 import platform
@@ -6,6 +7,51 @@ from datetime import datetime, timezone
 from discord.ext import commands
 
 logger = logging.getLogger("CreedBot")
+
+MAX_EXPRESSION_LENGTH = 500
+MAX_RESULT_BITS = 2048  # about 600 digits; keeps results sendable and quick to compute
+
+_OPERATORS = {
+    ast.Add: operator.add,
+    ast.Sub: operator.sub,
+    ast.Mult: operator.mul,
+    ast.Div: operator.truediv,
+    ast.FloorDiv: operator.floordiv,
+    ast.Mod: operator.mod,
+    ast.Pow: operator.pow,
+    ast.UAdd: operator.pos,
+    ast.USub: operator.neg,
+}
+
+
+def safe_calculate(expression: str):
+    """Evaluate plain arithmetic without eval(). Raises an exception on anything else."""
+    if len(expression) > MAX_EXPRESSION_LENGTH:
+        raise ValueError("Expression is too long.")
+
+    def evaluate(node):
+        if isinstance(node, ast.Constant) and type(node.value) in (int, float):
+            result = node.value
+        elif isinstance(node, ast.UnaryOp) and type(node.op) in _OPERATORS:
+            result = _OPERATORS[type(node.op)](evaluate(node.operand))
+        elif isinstance(node, ast.BinOp) and type(node.op) in _OPERATORS:
+            left, right = evaluate(node.left), evaluate(node.right)
+            # Check powers up front: computing a huge one would freeze the bot
+            if isinstance(node.op, ast.Pow) and isinstance(left, int) and isinstance(right, int):
+                if (left.bit_length() - 1) * right > MAX_RESULT_BITS:
+                    raise ValueError("Result is too large.")
+            result = _OPERATORS[type(node.op)](left, right)
+        else:
+            raise ValueError("Only numbers and arithmetic operators are allowed.")
+
+        if isinstance(result, complex):
+            raise ValueError("Complex results are not supported.")
+        if isinstance(result, int) and result.bit_length() > MAX_RESULT_BITS:
+            raise ValueError("Result is too large.")
+        return result
+
+    return evaluate(ast.parse(expression, mode="eval").body)
+
 
 class ConfirmView(discord.ui.View):
     def __init__(self, author_id, timeout=30.0):
@@ -119,7 +165,7 @@ class Basic(commands.Cog):
         if expression:
             _expression = expression.replace(" ", "").replace("^", "**").replace(",","")
             try:
-                result = eval(_expression)
+                result = safe_calculate(_expression)
             except Exception:
                 result = "invalid"
             if result != "invalid":

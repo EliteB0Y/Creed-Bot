@@ -7,6 +7,21 @@ from views import ProfileView
 logger = logging.getLogger("CreedBot")
 
 
+def collection_guild_only():
+    """Restrict a command to the guilds in client.collection_allowed_guilds.
+
+    Must be applied to the group and to every subcommand: discord.py does not run
+    a group's checks or hooks for subcommands when invoke_without_command=True.
+    """
+    async def predicate(ctx):
+        if ctx.guild is None:
+            raise commands.NoPrivateMessage()
+        if ctx.guild.id not in ctx.bot.collection_allowed_guilds:
+            raise commands.CheckFailure("This command is not available in this server.")
+        return True
+    return commands.check(predicate)
+
+
 class ConfirmView(discord.ui.View):
     def __init__(self, author_id, timeout=30.0):
         super().__init__(timeout=timeout)
@@ -794,12 +809,9 @@ class PokemonCreed(commands.Cog):
             return None
 
     @commands.group(aliases=['cl'], invoke_without_command=True)
-    @commands.guild_only()
+    @collection_guild_only()
     async def collection(self, ctx):
         """Collection commands for Pokemon Creed users."""
-        if ctx.guild.id not in self.client.collection_allowed_guilds:
-            raise commands.CheckFailure("This command is not available in this server.")
-
         p = ctx.prefix
         msg = (
             f"**Collection Commands:**\n"
@@ -812,14 +824,8 @@ class PokemonCreed(commands.Cog):
         )
         await ctx.send(msg)
 
-    @collection.before_invoke
-    async def collection_before_invoke(self, ctx):
-        """Guild check applied before any collection subcommand runs."""
-        if ctx.guild.id not in self.client.collection_allowed_guilds:
-            logger.warning("Collection command blocked in guild %s (%s) by %s (%s)", ctx.guild.name, ctx.guild.id, ctx.author, ctx.author.id)
-            raise commands.CheckFailure("This command is not available in this server.")
-
     @collection.command(name="view", aliases=["show"])
+    @collection_guild_only()
     async def collection_view(self, ctx, *, user=None):
         """Displays the collection of a user. Accepts @mention or user ID."""
         target = await self._resolve_user(ctx, user)
@@ -844,6 +850,7 @@ class PokemonCreed(commands.Cog):
         await ctx.send(embed=embed)
 
     @collection.command(name="set", aliases=["update"])
+    @collection_guild_only()
     async def collection_set(self, ctx, *, text: str):
         """Sets or updates your collection text. (Max 4096 characters)"""
         if len(text) > 4096:
@@ -877,6 +884,7 @@ class PokemonCreed(commands.Cog):
         )
 
     @collection.command(name="clear", aliases=["delete"])
+    @collection_guild_only()
     async def collection_clear(self, ctx):
         """Clears your collection after confirmation."""
         col = self.client.db.get_collection("collections")
