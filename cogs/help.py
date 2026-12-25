@@ -14,6 +14,7 @@ _COG_META: Dict[str, tuple] = {
     "Basic":        ("🛠️",  "General utility and fun commands"),
     "Games":        ("🎮",  "Minigames and tournaments"),
     "PokemonCreed": ("⚔️",  "Pokémon Creed tools, rates & collection"),
+    "Giveaway":     ("🎁",  "Create and manage giveaways"),
     "Owner":        ("🔐",  "Owner-only bot management"),
     "Help":         ("📚",  "Help and command browser"),
 }
