@@ -100,8 +100,8 @@ class GiveawayModal(ui.Modal, title="Create a Giveaway"):
         values = values or {}
 
         self.duration = ui.TextInput(
-            label="Duration", placeholder="e.g. 30m, 12h, 1d12h (1 minute to 30 days)",
-            default=values.get("duration"), max_length=20,
+            label="Duration", placeholder="e.g. 30m, 1d12h, 2 hours (1 minute to 30 days)",
+            default=values.get("duration"), max_length=50,
         )
         self.winners = ui.TextInput(
             label="Number of winners", placeholder="1 to 20",

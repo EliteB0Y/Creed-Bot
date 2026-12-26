@@ -6,10 +6,10 @@ import weakref
 from datetime import datetime, timezone, timedelta
 
 import discord
+from discord import app_commands
 from discord.ext import commands
 from pymongo import ReturnDocument
 
-from cogs.reminder import parse_duration
 from views.giveaway import (
     GiveawayModal,
     GiveawayView,
@@ -28,6 +28,33 @@ MAX_DURATION = 30 * 86400
 MAX_WINNERS = 20
 REFRESH_DELAY = 3  # seconds; groups entry count updates to stay clear of rate limits
 NO_MENTIONS = discord.AllowedMentions.none()
+CANNOT_CREATE = f"You need the **{GIVEAWAY_ROLE}** role or Manage Server to create giveaways."
+
+# Every accepted unit starts with a different letter, which is how it is looked up
+UNIT_SECONDS = {"w": 604800, "d": 86400, "h": 3600, "m": 60, "s": 1}
+_DURATION_PART = (
+    r"(\d+)\s*(weeks?|wks?|w|days?|d|hours?|hrs?|h|minutes?|mins?|m|seconds?|secs?|s)(?![a-z])"
+)
+_DURATION_SEPARATOR = r"(?:\s*,\s*(?:and\s+)?|\s+and\s+|\s*)"
+DURATION_PART_REGEX = re.compile(_DURATION_PART, re.IGNORECASE)
+DURATION_REGEX = re.compile(
+    rf"{_DURATION_PART}(?:{_DURATION_SEPARATOR}{_DURATION_PART})*", re.IGNORECASE
+)
+
+
+def parse_duration(text: str) -> int:
+    """Parse '1d12h', '2 hours', '1 day, 6 hours and 30 mins' etc. into seconds.
+
+    Separate from the reminder parser on purpose: reminders only take short units.
+    Raises ValueError with a user-facing message.
+    """
+    text = text.strip()
+    if not DURATION_REGEX.fullmatch(text):
+        raise ValueError("Invalid duration. Use something like `30m`, `1d12h`, `2 hours` or `1 day 6 hours`.")
+    return sum(
+        int(amount) * UNIT_SECONDS[unit[0].lower()]
+        for amount, unit in DURATION_PART_REGEX.findall(text)
+    )
 
 
 def can_create(member) -> bool:
@@ -422,23 +449,39 @@ class Giveaway(commands.Cog):
             return None
         return doc
 
-    @commands.hybrid_command(name="gcreate")
+    async def open_form(self, interaction: discord.Interaction):
+        """Open the giveaway form for a slash command."""
+        if not can_create(interaction.user):
+            await interaction.response.send_message(
+                f"{self.client.emotes.get('redtick', '❌')} {CANNOT_CREATE}", ephemeral=True
+            )
+            return
+        await interaction.response.send_modal(GiveawayModal(self))
+
+    @commands.hybrid_command(name="gcreate", aliases=["gstart"])
     @commands.guild_only()
     async def gcreate(self, ctx):
         """Create a giveaway. Needs the Giveaways role or Manage Server."""
-        if not can_create(ctx.author):
-            await self.fail(ctx, f"You need the **{GIVEAWAY_ROLE}** role or Manage Server to create giveaways.")
-            return
         if ctx.interaction:
-            await ctx.interaction.response.send_modal(GiveawayModal(self))
+            await self.open_form(ctx.interaction)
+            return
+        if not can_create(ctx.author):
+            await self.fail(ctx, CANNOT_CREATE)
             return
         # Discord only lets a form open from an interaction, so offer a button
         view = OpenFormView(self, ctx.author.id, "Create giveaway")
         view.launcher = await ctx.send("Click below to set up your giveaway.", view=view, delete_after=300)
 
+    # Aliases only apply to prefix commands, so /gstart is registered separately
+    @app_commands.command(name="gstart")
+    @app_commands.guild_only()
+    async def gstart(self, interaction: discord.Interaction):
+        """Create a giveaway. Same as /gcreate."""
+        await self.open_form(interaction)
+
     @commands.hybrid_command(name="greroll")
     @commands.guild_only()
-    @discord.app_commands.describe(
+    @app_commands.describe(
         giveaway_id="The ID shown on the giveaway",
         winners="How many new winners to draw (default: same as the giveaway)",
     )
@@ -483,7 +526,7 @@ class Giveaway(commands.Cog):
 
     @commands.hybrid_command(name="gend")
     @commands.guild_only()
-    @discord.app_commands.describe(giveaway_id="The ID shown on the giveaway")
+    @app_commands.describe(giveaway_id="The ID shown on the giveaway")
     async def gend(self, ctx, giveaway_id: str):
         """End a running giveaway now and draw its winners."""
         await ctx.defer(ephemeral=True)
@@ -497,7 +540,7 @@ class Giveaway(commands.Cog):
 
     @commands.hybrid_command(name="gcancel")
     @commands.guild_only()
-    @discord.app_commands.describe(giveaway_id="The ID shown on the giveaway")
+    @app_commands.describe(giveaway_id="The ID shown on the giveaway")
     async def gcancel(self, ctx, giveaway_id: str):
         """Cancel a running giveaway without drawing winners."""
         await ctx.defer(ephemeral=True)
